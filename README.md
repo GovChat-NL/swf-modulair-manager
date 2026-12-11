@@ -168,6 +168,7 @@ With a gateway in an environment:
 - All models go through the gateway, also the Azure models. The chat connects only to the gateway.
 - The command gives the models and their parameters to the chart of the gateway (`<environment>/apps/<gateway>/govchat-values.yaml`). The gateway sends the parameters to the provider.
 - The command makes a random key in the Secret of the gateway. The chat gets this key from the Secret.
+- The command puts this key in the list `global.librechat.env` of `<environment>/kern/generated.yaml`. If your settings have the same list (for example for the address of the database), the command copies your entries into that file. Helm uses only the last list, so `generated.yaml` is the last values file in an environment with a gateway. Do not add `GOVCHAT_GATEWAY_KEY` to your settings.
 - An app with `ai: true` in its `app.yaml` can use the models through the gateway. See [CONTRACT.md](CONTRACT.md).
 - In a local environment, the gateway sends each model to the replacement model. No keys of providers are necessary.
 
@@ -313,6 +314,7 @@ Tests of the gateway, 11 December 2026, the same cluster, with LiteLLM 1.113.2:
 | The gateway with the values of an environment that is not local | OK. The Azure model `gpt-6.1-terra` uses the Responses API with `"reasoning":{"effort":"none"}`. The Mistral model goes to the address of Mistral (the answer was 401, because the key was a test value). |
 | A model key that is added later, `secrets` | OK. The command adds the key to the Secret. The other values do not change. |
 | An app with `ai: true` | OK. The app gets an answer from the gateway. It cannot connect to the replacement model or to a different app. |
+| Settings with their own list `global.librechat.env`, `helm template` of the chat chart 3.2.1 with the values files of `fleet.yaml` (version 0.4.1, no cluster) | OK. The chat pod gets the entries of the settings and `GOVCHAT_GATEWAY_KEY`. With version 0.4.0, the key was not in the pod. |
 
 ## Not tested and not available
 
@@ -332,6 +334,12 @@ Tests of the gateway, 11 December 2026, the same cluster, with LiteLLM 1.113.2:
 - **Scheduled jobs and storage in `app.yaml`.** An app that needs them must bring a chart.
 
 ## Versions
+
+Version 0.4.1 corrects the key of the gateway. If the settings of the organisation had a
+list `global.librechat.env`, that list replaced the list of the command, and the chat did
+not get the key ("the API key for Gateway is missing"). The command now makes one list
+with the entries of the settings and the key. An environment without a gateway gets the
+same generated files as with version 0.4.0.
 
 Version 0.4.0 adds the gateway (an app with a `gateway:` block), the LiteLLM gateway, and
 `ai: true` for apps.
