@@ -12,7 +12,7 @@ does not commit and it does not push.
 A change goes to the cluster through a pull request. A second person approves the pull
 request. The merge is the deployment: Rancher Fleet reads the repository and deploys it.
 
-This is one of four repositories that belong together:
+This is one of five repositories that belong together:
 
 | Repository | Function |
 |---|---|
