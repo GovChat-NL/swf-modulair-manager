@@ -554,6 +554,35 @@ test('the gateway: all models go through it, with the same models file', () => {
   t.ok('check', '--env', 'acceptatie');
 });
 
+test('the gateway: the key stays in the list when the settings have their own list', () => {
+  const t = setupModels({ kern: fullKernWithSecret(), litellm: litellm() });
+  t.models({ ...TERRA, default: true });
+  const KEY = { name: 'GOVCHAT_GATEWAY_KEY', valueFrom: { secretKeyRef: { name: 'litellm', key: 'LITELLM_MASTER_KEY' } } };
+  const MONGO = { name: 'MONGO_URI', value: 'mongodb://librechat-mongodb:27017/LibreChat' };
+  const settings = (env) => t.write('repo/acceptatie/kern/settings.yaml', { global: { librechat: { env } } });
+  const order = () => t.read('acceptatie/kern/fleet.yaml').helm.valuesFiles;
+
+  // Without a gateway, the command does not touch the list, and the settings are last.
+  settings([MONGO]);
+  t.ok('build', '--env', 'acceptatie');
+  assert.strictEqual(t.read('acceptatie/kern/generated.yaml').global, undefined);
+  assert.deepStrictEqual(order(), ['kern-values.yaml', 'generated.yaml', '../../shared/kern.yaml', 'settings.yaml']);
+
+  // With a gateway, the generated file is last and has the list of the settings and the key.
+  t.ok('app', 'add', t.url('litellm'), '--env', 'acceptatie');
+  assert.deepStrictEqual(order(), ['kern-values.yaml', '../../shared/kern.yaml', 'settings.yaml', 'generated.yaml']);
+  assert.deepStrictEqual(t.read('acceptatie/kern/generated.yaml').global.librechat.env, [MONGO, KEY]);
+
+  // An entry for the key in the settings does not give the key two times.
+  settings([{ name: 'GOVCHAT_GATEWAY_KEY', value: 'old' }, MONGO]);
+  t.ok('build', '--env', 'acceptatie');
+  assert.deepStrictEqual(t.read('acceptatie/kern/generated.yaml').global.librechat.env, [MONGO, KEY]);
+  t.ok('check');
+
+  settings({ MONGO_URI: 'x' });
+  t.fails(/acceptatie: "global\.librechat\.env" in the settings must be a list/, 'build', '--env', 'acceptatie');
+});
+
 test('the gateway: the local environment, and the checks', () => {
   const t = setupModels({ kern: fullKernWithSecret(), litellm: litellm(), raad: app('raad', { ai: true, mcp: false }) });
   t.ok('kern', 'set', 'latest', '--env', 'acceptatie');
