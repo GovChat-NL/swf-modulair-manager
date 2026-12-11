@@ -96,6 +96,10 @@ acceptatie/
       fleet.yaml               GENERATED
 productie/
   ... the same
+lokaal/
+  ... the same, and:
+  kern/
+    local-services.yaml        copy from the kern repository: the replacement model and a database
 ```
 
 - A folder in `apps/` means that the app is installed. No folder means no app.
@@ -127,21 +131,21 @@ models:
 | Field | Required | Function |
 |---|---|---|
 | `name` | Yes | The name of the model at the provider, not the name of your deployment. LibreChat uses this name to select the correct request for the model. |
-| `label` | Yes | The name that a user sees in the chat. |
+| `label` | Yes | The name that a user sees in the chat. Only letters, digits, spaces, dots, hyphens and apostrophes. The first character must be a letter or a digit. |
 | `provider` | No | `azure` (default), or a provider that the gateway knows. A provider that is not `azure` needs a gateway. |
 | `deployment` | For `azure` | The name of the deployment in Azure. |
 | `key` | For other providers | The name of the key in the Secret of the gateway (example: `MISTRAL_API_KEY`). The value is not in the file. |
 | `baseUrl` | No | For other providers: the address of the provider, if it is not the standard address. |
 | `default` | If there is more than one model | `true` for the model that a new conversation uses. |
 | `environments` | No | A list of environments. Without this field, the model is in all environments. |
-| `parameters` | No | `reasoning_effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), `temperature` (0 to 2), `top_p` (0 to 1), `max_tokens`. |
-| `api` | No | `chat` or `responses`. Default: `responses` for the gpt-6 models, `chat` for all other models. |
+| `parameters` | No | `reasoning_effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), `temperature` (0 to 2), `top_p` (0 to 1), `max_tokens` (a full number larger than 0). |
+| `api` | No | `chat` or `responses`. Default: `responses` for the gpt-6 models with `astra`, `sol`, `terra` or `luna` in the name, `chat` for all other models. A local environment always uses `chat`. |
 
 What the command does with the file:
 
 - Each model becomes one assistant in the chat. Each assistant is a copy of the assistant of the kern. Thus the prompt, the description and the tools are the same for each model. The file cannot change them.
 - The default model keeps the internal name of the kern assistant. Thus old conversations continue to work.
-- All models use the Azure resource, the API version and the key of the kern settings (`shared/kern.yaml`). The command replaces the deployment name at the end of `AZURE_BASE_URL` for each model.
+- All Azure models use the Azure resource, the API version and the key of the kern settings (`shared/kern.yaml`). The command replaces the deployment name at the end of `AZURE_BASE_URL` for each model.
 - In a local environment, each model goes to the replacement model, with the chat API.
 - An assistant of an app that uses the model of the kern gets the default model.
 
@@ -222,7 +226,8 @@ is already there, the command adds only the keys that are missing.
 1. Run `./govchat app remove time --env acceptatie`.
 2. Commit on a branch and open a pull request.
 
-Fleet deletes all parts of the app. After that, the assistant does not have the tool.
+Fleet deletes all parts of the app. After that, the assistant does not have the tool. A Secret of the app
+stays in the cluster. The command shows how to delete it.
 
 ### Make a new app
 
@@ -240,14 +245,16 @@ The command stops with an error message in these conditions:
 - A version is not a full version (`v1.2.3`), or the tag is different from the version in the file.
 - A folder on the disk is used as a source in an environment that is not local.
 - An app obeys a different contract, or does not operate with the kern of the environment.
-- An app needs a second app, and that app is missing or has the incorrect version. Or two apps need each other.
+- An app needs a second app, and that app is missing or has the incorrect version.
+- Apps need each other in a circle. Example: A needs B, and B needs A.
 - Two apps give an assistant with the same name.
 - A required setting is empty, or a setting is not known to the app.
 - The title of an app contains a character that is not permitted. LibreChat does not start with such a title.
 - An image has no fixed version.
 - The settings of the organisation try to replace `librechat.configYamlContent`. This part belongs to the kern.
 - `shared/models.yaml` contains a field or a parameter that is not known, or a value that is not permitted.
-- A model has no name, no label or no deployment, or a model is in the list two times for one environment.
+- A model has no name or no label, or an Azure model has no deployment.
+- A model is in the list two times for one environment.
 - An environment has no model, no default model, or more than one default model.
 - A model has a provider that is not `azure`, and there is no gateway. Or the gateway does not know the provider.
 - A model of a different provider has no `key`. An Azure model has a `key` or a `baseUrl`.

@@ -39,7 +39,7 @@ All fields:
 | `name` | Yes | Lower-case letters, digits and hyphens. It is also the name of the Service and of the tool in the chat. |
 | `version` | Yes | A full version, the same as the tag without the `v`. |
 | `contract` | Yes | `v2`. |
-| `title` | Yes | The name that a user sees. Only letters, digits, spaces, hyphens and apostrophes. |
+| `title` | Yes | The name that a user sees. Only letters, digits, spaces, hyphens and apostrophes. The first character must be a letter or a digit. |
 | `kern` | Yes | The versions of the kern that the app operates with. |
 | `description` | No | One sentence for an administrator. |
 | `image` | No | The container image of the MCP server, with a fixed version. Use a digest for a release. |

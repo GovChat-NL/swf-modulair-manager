@@ -3,7 +3,7 @@
 name: __NAME__
 version: 0.1.0
 contract: v2
-title: "My app"                    # the name that a user sees. Letters, digits, spaces, hyphens and apostrophes only.
+title: "My app"                    # the name that a user sees. Letters, digits, spaces, hyphens and apostrophes only. The first character is a letter or a digit.
 description: "One sentence that tells an administrator what the app does."
 kern: ">=0.2.0 <1.0.0"             # the versions of the kern that the app operates with
 
