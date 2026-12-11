@@ -19,13 +19,13 @@ This is one of five repositories that belong together:
 | [`swf-modulair-kern`](https://github.com/GovChat-NL/swf-modulair-kern) | The basic chat. |
 | [`swf-modulair-app-time`](https://github.com/GovChat-NL/swf-modulair-app-time) | The trial app, and the example of an app. |
 | [`swf-modulair-gateway-litellm`](https://github.com/GovChat-NL/swf-modulair-gateway-litellm) | The LiteLLM gateway (optional), and the example of a gateway. |
-| **`swf-modulair-manager`** | The `govchat` command, and the rules for an app (this repository). |
+| **`swf-modulair-manager`** | The `govchat` command, and the rules for an app: the contract, [CONTRACT.md](CONTRACT.md) (this repository). |
 | [`swf-modulair-deploy-template`](https://github.com/GovChat-NL/swf-modulair-deploy-template) | The start point for the deploy repository of an organisation. |
 
 ## Why there is a command
 
-LibreChat reads one configuration file. An app that adds a tool must be in that file in
-four places. Helm cannot merge this file. Thus a tool must write it. The `govchat` command
+An app is usually an MCP server: a server that gives tools to the assistant. LibreChat
+reads one configuration file. An app that adds a tool must be in that file in four places. Helm cannot merge this file. Thus a tool must write it. The `govchat` command
 does this, and it does the checks before the change goes to the cluster.
 
 All other files are small and you can read them. You can also write them manually. Then
@@ -222,7 +222,7 @@ is already there, the command adds only the keys that are missing.
 1. Run `./govchat app remove time --env acceptatie`.
 2. Commit on a branch and open a pull request.
 
-Fleet deletes all parts of the app. The assistant does not have the tool anymore.
+Fleet deletes all parts of the app. After that, the assistant does not have the tool.
 
 ### Make a new app
 
@@ -240,10 +240,10 @@ The command stops with an error message in these conditions:
 - A version is not a full version (`v1.2.3`), or the tag is different from the version in the file.
 - A folder on the disk is used as a source in an environment that is not local.
 - An app obeys a different contract, or does not operate with the kern of the environment.
-- A necessary app is missing, has the incorrect version, or apps need each other in a circle.
+- An app needs a second app, and that app is missing or has the incorrect version. Or two apps need each other.
 - Two apps give an assistant with the same name.
 - A required setting is empty, or a setting is not known to the app.
-- The title of an app contains characters with which LibreChat does not start.
+- The title of an app contains a character that is not permitted. LibreChat does not start with such a title.
 - An image has no fixed version.
 - The settings of the organisation try to replace `librechat.configYamlContent`. This part belongs to the kern.
 - `shared/models.yaml` contains a field or a parameter that is not known, or a value that is not permitted.
@@ -319,11 +319,10 @@ Tests of the gateway, 11 December 2026, the same cluster, with LiteLLM 1.113.2:
 ## Not tested and not available
 
 - **The models file with a real Azure resource.** The tests used a replacement model. The answer of Azure to these requests is not tested.
-- **A real provider behind the gateway.** No real key was available. The providers `openai`, `anthropic` and `gemini` are not tested at all.
+- **A real provider behind the gateway.** No real key was available. The providers `openai`, `anthropic` and `gemini` are not tested.
 - **An app with a chart and `ai: true`.** The values file is tested. A real chart is not.
 - **The gateway does not keep data.** LiteLLM runs without a database. Thus there are no budgets, no usage reports and no keys for each user.
 - **More than one model on the screen.** The requests were sent to the API of LibreChat, not from the browser.
-
 - **A conversation with a tool call.** The replacement model cannot call tools. A test with a real model is necessary.
 - **The access checks of `verify` from the outside** (login refused without the account of the organisation). They need a real web address.
 - **Rancher.** The tests used Fleet without the Rancher screen.

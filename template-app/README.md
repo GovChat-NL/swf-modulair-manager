@@ -10,6 +10,8 @@ An app for GovChat. This app adds tools to the chat.
 
 Test question: "(a question that makes the assistant use the tool)"
 
+Test data: (invented data that the test question needs, or "none")
+
 ## Short check
 
 | Question | Answer |
@@ -28,6 +30,10 @@ Test question: "(a question that makes the assistant use the tool)"
 | `app.yaml` | Tells GovChat what the app is. |
 | `server.js` | The MCP server. It has one example tool. |
 | `Dockerfile` | Makes the container image. |
+
+The optional parts of `app.yaml` are in the file as comments. An example is `ai: true`, for
+an app that uses the language models. The rules are in `CONTRACT.md` of
+[`swf-modulair-manager`](https://github.com/GovChat-NL/swf-modulair-manager).
 
 ## Try the app on your computer
 
