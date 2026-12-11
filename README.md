@@ -73,6 +73,7 @@ General options: `--repo <folder>` (default: the current folder) and `--context 
 govchat                        starts the command in a fixed version
 govchat.yaml                   the environments and the permitted sources
 shared/kern.yaml               settings of the kern for all environments
+shared/models.yaml             the language models and their parameters (optional)
 shared/branding.yaml           the logo and the icons (generated from branding/)
 acceptatie/
   kern/
@@ -96,6 +97,49 @@ productie/
 - The command writes the files with `GENERATED` in the first line. Do not edit these files.
 - Fleet reads these files directly. There is no other step between the repository and the cluster.
 
+## The models file
+
+The file `shared/models.yaml` contains the language models of the organisation. The file
+is optional. Without the file, the chat uses the one model of the kern, as before.
+
+```yaml
+models:
+  - name: gpt-6.1-terra            # the name of the model at the provider
+    label: "GovChat standaard"     # the name that a user sees
+    deployment: my-terra           # the name of the deployment in Azure
+    default: true
+    parameters:
+      reasoning_effort: low
+  - name: gpt-4.1
+    label: "GovChat snel"
+    deployment: my-gpt41
+    environments: [acceptatie]     # optional: only in these environments
+    parameters:
+      temperature: 0.2
+```
+
+| Field | Required | Function |
+|---|---|---|
+| `name` | Yes | The name of the model at the provider, not the name of your deployment. LibreChat uses this name to select the correct request for the model. |
+| `label` | Yes | The name that a user sees in the chat. |
+| `deployment` | Yes | The name of the deployment in Azure. |
+| `default` | If there is more than one model | `true` for the model that a new conversation uses. |
+| `environments` | No | A list of environments. Without this field, the model is in all environments. |
+| `parameters` | No | `reasoning_effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), `temperature` (0 to 2), `top_p` (0 to 1), `max_tokens`. |
+| `api` | No | `chat` or `responses`. Default: `responses` for the gpt-6 models, `chat` for all other models. |
+
+What the command does with the file:
+
+- Each model becomes one assistant in the chat. Each assistant is a copy of the assistant of the kern. Thus the prompt, the description and the tools are the same for each model. The file cannot change them.
+- The default model keeps the internal name of the kern assistant. Thus old conversations continue to work.
+- All models use the Azure resource, the API version and the key of the kern settings (`shared/kern.yaml`). The command replaces the deployment name at the end of `AZURE_BASE_URL` for each model.
+- In a local environment, each model goes to the replacement model, with the chat API.
+- An assistant of an app that uses the model of the kern gets the default model.
+
+Why `name` is important: a model such as `gpt-6.1-terra` refuses a request with tools on
+the chat API, unless `reasoning_effort` is `none`. LibreChat knows this and uses the
+Responses API, but only if it sees the real name of the model.
+
 ## Procedures
 
 ### Add an app
@@ -108,6 +152,13 @@ productie/
 3. If the command shows Secrets, create them: `KEY=... ./govchat secrets --env acceptatie`.
 4. Commit on a branch and open a pull request. A second person merges.
 5. After Fleet completes the deployment, run `./govchat verify --env acceptatie`.
+
+### Add or change a model
+
+1. Change `shared/models.yaml`. To test a model on `acceptatie` first, give it `environments: [acceptatie]`.
+2. Run `./govchat build`. The command shows the models of each environment.
+3. Commit on a branch and open a pull request. A second person merges.
+4. After the test, remove `environments` from the model. This is a second pull request.
 
 ### Move a version to production
 
@@ -144,6 +195,11 @@ The command stops with an error message in these conditions:
 - The title of an app contains characters with which LibreChat does not start.
 - An image has no fixed version.
 - The settings of the organisation try to replace `librechat.configYamlContent`. This part belongs to the kern.
+- `shared/models.yaml` contains a field or a parameter that is not known, or a value that is not permitted.
+- A model has no name, no label or no deployment, or a model is in the list two times for one environment.
+- An environment has no model, no default model, or more than one default model.
+- A model has a provider that is not `azure`.
+- `AZURE_BASE_URL` does not contain `/openai/deployments/<deployment name>`, and there is a models file.
 
 ## Rancher Fleet
 
@@ -184,7 +240,21 @@ MongoDB from the kern:
 | An app with its own chart and a setting, then `promote` | OK in the two environments. |
 | The same repository after an upgrade to Fleet 0.17.0, with a new commit | OK. |
 
+These tests were done manually on 11 December 2026, on a local cluster (kind, arm64) with
+kern 0.2.1 and the app `time`. A replacement model recorded each request of LibreChat:
+
+| Test | Result |
+|---|---|
+| The unchanged deploy template, `check` with this version | OK. The generated files are the same as with version 0.2.0. |
+| Kern 0.2.1 without a models file | The request has 5 tools and no `reasoning_effort`. A `reasoning_effort` in `addParams` or in the assistant does not get into the request. |
+| Three models in `shared/models.yaml`, `local up`, one question to each assistant | OK. Each request goes to the deployment of its model, with its parameters. |
+| The same file for an Azure host name | OK. `gpt-6.1-terra` uses the Responses API with `"reasoning":{"effort":"none"}`. The other models use the chat API with `"reasoning_effort"`. |
+| A model that is not gpt-6, with `api: responses` | OK. The request goes to the Responses API. |
+
 ## Not tested and not available
+
+- **The models file with a real Azure resource.** The tests used a replacement model. The answer of Azure to these requests is not tested.
+- **More than one model on the screen.** The requests were sent to the API of LibreChat, not from the browser.
 
 - **A conversation with a tool call.** The replacement model cannot call tools. A test with a real model is necessary.
 - **The access checks of `verify` from the outside** (login refused without the account of the organisation). They need a real web address.
@@ -196,7 +266,10 @@ MongoDB from the kern:
 - **"Off after installation".** An installed app is on for all users.
 - **Scheduled jobs and storage in `app.yaml`.** An app that needs them must bring a chart.
 
-## Version 0.1.0
+## Versions
+
+Version 0.3.0 adds the models file (`shared/models.yaml`). A deploy repository without
+this file gets the same generated files as with version 0.2.0.
 
 Version 0.1.0 was the app manager (`manager.js`, with `stacks/`, `deploy/` and
 `stack.lock`). Version 0.2.0 replaces it. The two are not compatible.

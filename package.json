@@ -1,6 +1,6 @@
 {
   "name": "swf-modulair-manager",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The govchat command: writes the files of a GovChat deploy repository",
   "private": true,
   "bin": { "govchat": "govchat.js" },

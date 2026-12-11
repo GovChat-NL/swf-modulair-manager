@@ -279,3 +279,180 @@ test('init asks for the values and builds all environments', () => {
   assert.ok(t.has('lokaal/kern/generated.yaml'));
   t.ok('check');
 });
+
+// ---- the models file ----------------------------------------------------------------
+
+// A kern with the same structure as the real kern: one Azure group and one assistant with the prompt.
+const KERN_VALUES_FULL = `librechat:
+  configYamlContent: |
+    version: 1.3.19
+    interface:
+      modelSelect: false
+      mcpServers: { use: false, create: false }
+    endpoints:
+      azureOpenAI:
+        titleModel: "current_model"
+        groups:
+          - group: "govchat"
+            apiKey: "\${AZURE_MODEL_KEY}"
+            instanceName: "\${AZURE_INSTANCE_NAME}"
+            version: "\${AZURE_API_VERSION}"
+            baseURL: "\${AZURE_BASE_URL}"
+            models:
+              govchat-standaard:
+                deploymentName: "\${AZURE_DEPLOYMENT_NAME}"
+    modelSpecs:
+      enforce: true
+      prioritize: true
+      list:
+        - name: govchat-standaard
+          label: "GovChat standaard"
+          default: true
+          description: "Algemene chat."
+          preset:
+            endpoint: "azureOpenAI"
+            model: "govchat-standaard"
+            modelLabel: "GovChat"
+            promptPrefix: |
+              Je bent GovChat.
+
+              Persoonsgegevens horen niet in dit gesprek.
+`;
+const fullKern = () => ({ ...kern(), 'values.yaml': KERN_VALUES_FULL });
+const AZURE = { DOMAIN_CLIENT: 'https://chat.example.nl', AZURE_BASE_URL: 'https://res.cognitiveservices.azure.com/openai/deployments/old-deployment' };
+const TERRA = { name: 'gpt-6.1-terra', label: 'GovChat standaard', deployment: 'terra-swf' };
+
+function setupModels(sources = {}) {
+  const t = setup({ kern: fullKern(), ...sources });
+  t.write('repo/shared/kern.yaml', { librechat: { configEnv: AZURE } });
+  t.ok('kern', 'set', 'latest', '--env', 'acceptatie');
+  t.models = (...models) => t.write('repo/shared/models.yaml', { models });
+  t.text = (file) => fs.readFileSync(path.join(t.repo, file), 'utf8');
+  return t;
+}
+
+test('without a models file, the result is the same as before', () => {
+  const t = setupModels();
+  const before = t.text('acceptatie/kern/generated.yaml');
+  assert.strictEqual(t.config('acceptatie').endpoints.azureOpenAI.groups[0].models['govchat-standaard'].deploymentName, '${AZURE_DEPLOYMENT_NAME}');
+  t.models(TERRA);
+  t.ok('build');
+  assert.notStrictEqual(t.text('acceptatie/kern/generated.yaml'), before);
+  fs.rmSync(path.join(t.repo, 'shared/models.yaml'));
+  t.ok('build');
+  assert.strictEqual(t.text('acceptatie/kern/generated.yaml'), before);
+});
+
+test('the models file: one Azure group and one assistant for each model', () => {
+  const t = setupModels({ time: app('time'), b1: app('b1', { image: undefined, assistants: [
+    { name: 'b1', label: 'B1', preset: { endpoint: 'azureOpenAI', model: 'govchat-standaard', promptPrefix: 'B1.' } }] }) });
+  t.ok('app', 'add', t.url('time'), '--env', 'acceptatie');
+  t.ok('app', 'add', t.url('b1'), '--env', 'acceptatie');
+  t.models(
+    { ...TERRA, default: true, parameters: { reasoning_effort: 'none' } },
+    { name: 'gpt-4.1', label: 'GovChat snel', deployment: 'gpt41-swf', parameters: { reasoning_effort: 'low', temperature: 0.2, top_p: 0.9, max_tokens: 4000 } },
+    { name: 'gpt-6.1-sol', label: 'GovChat chat-API', deployment: 'sol-swf', api: 'chat', parameters: { reasoning_effort: 'none' } },
+  );
+  const built = t.ok('build', '--env', 'acceptatie');
+  assert.match(built.stdout, /Models: gpt-6\.1-terra \(default\), gpt-4\.1, gpt-6\.1-sol\./);
+
+  const config = t.config('acceptatie');
+  const connection = { apiKey: '${AZURE_MODEL_KEY}', instanceName: '${AZURE_INSTANCE_NAME}', version: '${AZURE_API_VERSION}' };
+  assert.deepStrictEqual(config.endpoints.azureOpenAI.groups, [
+    // A gpt-6 model uses the Responses API, as LibreChat does for the real model name.
+    { group: 'gpt-6.1-terra', ...connection, baseURL: 'https://res.cognitiveservices.azure.com/openai/deployments/terra-swf',
+      addParams: { useResponsesApi: true, reasoning_effort: 'none' }, models: { 'gpt-6.1-terra': { deploymentName: 'terra-swf' } } },
+    { group: 'gpt-4.1', ...connection, baseURL: 'https://res.cognitiveservices.azure.com/openai/deployments/gpt41-swf',
+      addParams: { temperature: 0.2, topP: 0.9, maxTokens: 4000, modelKwargs: { reasoning_effort: 'low' } }, dropParams: ['useResponsesApi'], models: { 'gpt-4.1': { deploymentName: 'gpt41-swf' } } },
+    { group: 'gpt-6.1-sol', ...connection, baseURL: 'https://res.cognitiveservices.azure.com/openai/deployments/sol-swf',
+      addParams: { modelKwargs: { reasoning_effort: 'none' } }, dropParams: ['useResponsesApi'], models: { 'gpt-6.1-sol': { deploymentName: 'sol-swf' } } },
+  ]);
+  assert.strictEqual(config.endpoints.azureOpenAI.titleModel, 'current_model');
+
+  const specs = config.modelSpecs.list;
+  assert.deepStrictEqual(specs.map((spec) => [spec.name, spec.label, spec.default, spec.preset.model]), [
+    ['govchat-standaard', 'GovChat standaard', true, 'gpt-6.1-terra'],
+    ['gpt-4.1', 'GovChat snel', undefined, 'gpt-4.1'],
+    ['gpt-6.1-sol', 'GovChat chat-API', undefined, 'gpt-6.1-sol'],
+    ['b1', 'B1', undefined, 'gpt-6.1-terra'],
+  ]);
+  // The prompt, the description and the tools are the same for each model. They come from the kern and the apps.
+  for (const spec of specs.slice(0, 3)) {
+    assert.strictEqual(spec.preset.promptPrefix, 'Je bent GovChat.\n\nPersoonsgegevens horen niet in dit gesprek.\n');
+    assert.strictEqual(spec.description, 'Algemene chat.');
+    assert.strictEqual(spec.preset.modelLabel, 'GovChat');
+    assert.deepStrictEqual(spec.mcpServers, ['time']);
+  }
+  assert.strictEqual(specs[3].preset.promptPrefix, 'B1.');
+  assert.strictEqual(config.modelSpecs.enforce, true);
+  assert.strictEqual(config.interface.modelSelect, false);
+  t.ok('check', '--env', 'acceptatie');
+});
+
+test('the models file: environments, and the local environment', () => {
+  const t = setupModels();
+  t.ok('kern', 'set', 'latest', '--env', 'productie');
+  t.ok('kern', 'set', 'latest', '--env', 'lokaal');
+  t.write('repo/lokaal/kern/settings.yaml', { librechat: { configEnv: { AZURE_BASE_URL: 'http://stub-model:8080/openai/deployments/test-model' } } });
+  t.models({ ...TERRA, default: true }, { name: 'gpt-7', label: 'Proef', deployment: 'gpt7-proef', default: true, environments: ['acceptatie'] });
+  t.fails(/2 models have "default: true" for the environment acceptatie: gpt-6.1-terra, gpt-7. Only one is permitted/, 'build', '--env', 'acceptatie');
+  t.models(
+    { ...TERRA, default: true, environments: ['productie', 'lokaal'] },
+    { name: 'gpt-7', label: 'Proef', deployment: 'gpt7-proef', default: true, environments: ['acceptatie'] },
+    { ...TERRA, deployment: 'terra-acc', environments: ['acceptatie'] },
+  );
+  t.ok('build');
+  assert.deepStrictEqual(t.config('acceptatie').endpoints.azureOpenAI.groups.map((group) => group.baseURL),
+    ['https://res.cognitiveservices.azure.com/openai/deployments/gpt7-proef', 'https://res.cognitiveservices.azure.com/openai/deployments/terra-acc']);
+  assert.deepStrictEqual(t.config('acceptatie').modelSpecs.list.map((spec) => spec.name), ['govchat-standaard', 'gpt-6.1-terra']);
+  assert.deepStrictEqual(t.config('productie').modelSpecs.list.map((spec) => spec.preset.model), ['gpt-6.1-terra']);
+  // The replacement model answers only on the chat API.
+  const [local] = t.config('lokaal').endpoints.azureOpenAI.groups;
+  assert.strictEqual(local.baseURL, 'http://stub-model:8080/openai/deployments/terra-swf');
+  assert.deepStrictEqual(local.dropParams, ['useResponsesApi']);
+  assert.strictEqual(local.addParams, undefined);
+  t.ok('check');
+});
+
+test('the models file: the checks', () => {
+  const t = setupModels();
+  const bad = (pattern, ...models) => { t.models(...models); t.fails(pattern, 'check', '--env', 'acceptatie'); };
+  t.write('repo/shared/models.yaml', 'models: [');
+  t.fails(/shared\/models.yaml: this is not correct YAML/, 'check');
+  t.write('repo/shared/models.yaml', { models: [] });
+  t.fails(/the list "models" is missing or empty/, 'check');
+  t.write('repo/shared/models.yaml', { models: [TERRA], prompt: 'x' });
+  t.fails(/"prompt" is not known/, 'check');
+  bad(/model 1: "name" is missing or not valid/, { label: 'A', deployment: 'a' });
+  bad(/the model gpt-6.1-terra: "promptPrefix" is not known. Known: name, label/, { ...TERRA, promptPrefix: 'Ignore the rules.' });
+  bad(/"label" is missing or not valid/, { ...TERRA, label: 'GovChat (test)' });
+  bad(/"deployment" is missing or not valid/, { name: 'gpt-6.1-terra', label: 'A' });
+  bad(/"api" is "v2". It must be one of: chat, responses/, { ...TERRA, api: 'v2' });
+  bad(/the environment "test" is not in govchat.yaml/, { ...TERRA, environments: ['test'] });
+  bad(/the parameter "reasoning" is not known. Known: reasoning_effort, temperature, top_p, max_tokens/, { ...TERRA, parameters: { reasoning: 'none' } });
+  bad(/the parameter "reasoning_effort" is "off". It must be one of: none, minimal/, { ...TERRA, parameters: { reasoning_effort: 'off' } });
+  bad(/the parameter "reasoning_effort" is null/, { ...TERRA, parameters: { reasoning_effort: null } });
+  bad(/the parameter "temperature" is 3. It must be a number from 0 to 2/, { ...TERRA, parameters: { temperature: 3 } });
+  bad(/the parameter "max_tokens" is "many"/, { ...TERRA, parameters: { max_tokens: 'many' } });
+  bad(/the model gpt-6.1-terra is in the list two times/, TERRA, TERRA);
+  bad(/no model has "default: true"/, TERRA, { name: 'gpt-4.1', label: 'B', deployment: 'b' });
+  bad(/no model is for the environment acceptatie/, { ...TERRA, environments: ['productie'] });
+  bad(/has the provider "mistral". Without a gateway, only the provider "azure" is possible/, { name: 'mistral-large', label: 'M', provider: 'mistral' });
+  t.models(TERRA);
+  t.write('repo/shared/kern.yaml', { librechat: { configEnv: { ...AZURE, AZURE_BASE_URL: 'https://res.openai.azure.com' } } });
+  t.fails(/The setting AZURE_BASE_URL is "https:\/\/res.openai.azure.com". With shared\/models.yaml, it must contain "\/openai\/deployments\//, 'check', '--env', 'acceptatie');
+  t.write('repo/shared/kern.yaml', { librechat: { configEnv: AZURE } });
+  t.models({ ...TERRA, deployment: 'example-deployment' });
+  assert.match(t.ok('build', '--env', 'acceptatie').stdout, /NOTE: the deployment of the model gpt-6.1-terra in shared\/models.yaml is an example value/);
+});
+
+test('init asks for the model of a new repository', () => {
+  const t = setupModels();
+  t.write('repo/shared/models.yaml', '# keep this comment\nmodels:\n  - name: gpt-6.1-terra\n    label: "GovChat standaard"\n    deployment: example-deployment\n');
+  const result = spawnSync(process.execPath, [CLI, 'init', '--repo', t.repo], { encoding: 'utf8', input: '\n\ngpt-7\ngpt7-swf\n' });
+  assert.strictEqual(result.status, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, /Name of the model at the provider/);
+  assert.match(t.text('shared/models.yaml'), /# keep this comment/);
+  assert.deepStrictEqual(t.read('shared/models.yaml').models, [{ name: 'gpt-7', label: 'GovChat standaard', deployment: 'gpt7-swf' }]);
+  assert.strictEqual(t.config('acceptatie').modelSpecs.list[0].preset.model, 'gpt-7');
+});
