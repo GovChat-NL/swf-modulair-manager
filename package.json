@@ -4,7 +4,7 @@
   "description": "The govchat command: writes the files of a GovChat deploy repository",
   "private": true,
   "bin": { "govchat": "govchat.js" },
-  "files": ["govchat.js", "lib", "apps.yaml", "template-app", "gateways"],
+  "files": ["govchat.js", "lib", "apps.yaml", "template-app"],
   "scripts": { "test": "node --test" },
   "engines": { "node": ">=20" },
   "dependencies": { "semver": "^7.6.0", "yaml": "^2.5.0" }

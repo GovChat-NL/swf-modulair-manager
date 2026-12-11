@@ -112,7 +112,7 @@ Tell in the README of the app which data goes to the language model.
 ## A gateway
 
 A gateway is an app with a chart that gives one address for all language models. The
-LiteLLM gateway (`gateways/litellm` in this repository) is the example. An organisation
+LiteLLM gateway ([`swf-modulair-gateway-litellm`](https://github.com/GovChat-NL/swf-modulair-gateway-litellm)) is the example. An organisation
 can make its own gateway in its own repository and add it with its full address.
 
 ```yaml

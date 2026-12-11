@@ -18,6 +18,7 @@ This is one of four repositories that belong together:
 |---|---|
 | [`swf-modulair-kern`](https://github.com/GovChat-NL/swf-modulair-kern) | The basic chat. |
 | [`swf-modulair-app-time`](https://github.com/GovChat-NL/swf-modulair-app-time) | The trial app, and the example of an app. |
+| [`swf-modulair-gateway-litellm`](https://github.com/GovChat-NL/swf-modulair-gateway-litellm) | The LiteLLM gateway (optional), and the example of a gateway. |
 | **`swf-modulair-manager`** | The `govchat` command, and the rules for an app (this repository). |
 | [`swf-modulair-deploy-template`](https://github.com/GovChat-NL/swf-modulair-deploy-template) | The start point for the deploy repository of an organisation. |
 
@@ -89,8 +90,8 @@ acceptatie/
       manifests.yaml           GENERATED: Deployment, Service and NetworkPolicy
       fleet.yaml               GENERATED
     litellm/                   only if you added the gateway
-      app.yaml                 copy from the govchat command: what the gateway is
-      chart/                   copy from the govchat command: the Helm chart
+      app.yaml                 copy from the repository of the gateway: what the gateway is
+      chart/                   copy from the repository of the gateway: the Helm chart
       govchat-values.yaml      GENERATED: the models for the gateway
       fleet.yaml               GENERATED
 productie/
@@ -170,8 +171,10 @@ With a gateway in an environment:
 - An app with `ai: true` in its `app.yaml` can use the models through the gateway. See [CONTRACT.md](CONTRACT.md).
 - In a local environment, the gateway sends each model to the replacement model. No keys of providers are necessary.
 
-The LiteLLM gateway comes with the `govchat` command (the folder `gateways/litellm`). It
-is also the example of a gateway. An organisation can make its own gateway: it is an app
+The LiteLLM gateway is in its own repository,
+[`swf-modulair-gateway-litellm`](https://github.com/GovChat-NL/swf-modulair-gateway-litellm).
+It has versions, as each app has: `./govchat app add litellm --version v1.0.0 --env acceptatie`.
+It is also the example of a gateway. An organisation can make its own gateway: it is an app
 with a chart and a `gateway:` block in `app.yaml`. The rules are in
 [CONTRACT.md](CONTRACT.md). Only one gateway is possible in an environment.
 
