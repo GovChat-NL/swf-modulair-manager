@@ -1,0 +1,5 @@
+apiVersion: v2
+name: litellm
+description: The LiteLLM gateway for GovChat. The models come from shared/models.yaml of the deploy repository.
+version: 1.0.0
+appVersion: "1.113.2"

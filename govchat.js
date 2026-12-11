@@ -19,6 +19,10 @@ Apps
   app remove <name> --env <e>        Remove an app.
   app new <name>                     Make a new app from the example. Option: --dir <folder>
 
+Models
+  Write shared/models.yaml and run build. For models that are not in Azure, add a gateway:
+  app add litellm --env <e>          Add the LiteLLM gateway. All models then go through it.
+
 Kern
   kern set <version|latest> --env <e>   Set the version of the kern.
 
@@ -29,7 +33,7 @@ Files
   branding                           Write shared/branding.yaml from the files in branding/.
 
 Cluster
-  secrets --env <e>                  Create the Secrets in the cluster. Existing Secrets do not change.
+  secrets --env <e>                  Create the Secrets in the cluster. Existing values do not change.
   verify --env <e>                   Check that the kern and the apps operate in the cluster.
   local up                           Deploy the local environment to a test cluster on your computer.
   local down                         Delete the local environment from the test cluster.

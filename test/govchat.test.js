@@ -319,7 +319,7 @@ const KERN_VALUES_FULL = `librechat:
               Persoonsgegevens horen niet in dit gesprek.
 `;
 const fullKern = () => ({ ...kern(), 'values.yaml': KERN_VALUES_FULL });
-const AZURE = { DOMAIN_CLIENT: 'https://chat.example.nl', AZURE_BASE_URL: 'https://res.cognitiveservices.azure.com/openai/deployments/old-deployment' };
+const AZURE = { DOMAIN_CLIENT: 'https://chat.example.nl', AZURE_API_VERSION: '2024-10-21', AZURE_BASE_URL: 'https://res.cognitiveservices.azure.com/openai/deployments/old-deployment' };
 const TERRA = { name: 'gpt-6.1-terra', label: 'GovChat standaard', deployment: 'terra-swf' };
 
 function setupModels(sources = {}) {
@@ -437,7 +437,10 @@ test('the models file: the checks', () => {
   bad(/the model gpt-6.1-terra is in the list two times/, TERRA, TERRA);
   bad(/no model has "default: true"/, TERRA, { name: 'gpt-4.1', label: 'B', deployment: 'b' });
   bad(/no model is for the environment acceptatie/, { ...TERRA, environments: ['productie'] });
-  bad(/has the provider "mistral". Without a gateway, only the provider "azure" is possible/, { name: 'mistral-large', label: 'M', provider: 'mistral' });
+  bad(/has the provider "mistral" in the environment acceptatie. Without a gateway, only the provider "azure" is possible. Add a gateway: .\/govchat app add litellm --env acceptatie/, { name: 'mistral-large', label: 'M', provider: 'mistral', key: 'MISTRAL_API_KEY' });
+  bad(/"key" is missing or not valid. Give the name of the key in the Secret of the gateway/, { name: 'mistral-large', label: 'M', provider: 'mistral' });
+  bad(/"key" is not possible for the provider "azure"/, { ...TERRA, key: 'OTHER_KEY' });
+  bad(/"deployment" is only for the provider "azure"/, { name: 'mistral-large', label: 'M', provider: 'mistral', key: 'MISTRAL_API_KEY', deployment: 'x' });
   t.models(TERRA);
   t.write('repo/shared/kern.yaml', { librechat: { configEnv: { ...AZURE, AZURE_BASE_URL: 'https://res.openai.azure.com' } } });
   t.fails(/The setting AZURE_BASE_URL is "https:\/\/res.openai.azure.com". With shared\/models.yaml, it must contain "\/openai\/deployments\//, 'check', '--env', 'acceptatie');
@@ -455,4 +458,135 @@ test('init asks for the model of a new repository', () => {
   assert.match(t.text('shared/models.yaml'), /# keep this comment/);
   assert.deepStrictEqual(t.read('shared/models.yaml').models, [{ name: 'gpt-7', label: 'GovChat standaard', deployment: 'gpt7-swf' }]);
   assert.strictEqual(t.config('acceptatie').modelSpecs.list[0].preset.model, 'gpt-7');
+});
+
+// ---- the gateway --------------------------------------------------------------------
+
+const MISTRAL = { name: 'mistral-large-latest', label: 'GovChat Mistral', provider: 'mistral', key: 'MISTRAL_API_KEY', parameters: { temperature: 0.2 } };
+const fullKernWithSecret = () => {
+  const files = fullKern();
+  files['kern.yaml'] = { ...files['kern.yaml'], secrets: [{ name: 'librechat-credentials-env', generate: { JWT_SECRET: 32 }, provide: ['OPENID_CLIENT_SECRET', 'AZURE_MODEL_KEY'] }] };
+  return files;
+};
+
+test('the gateway: all models go through it, with the same models file', () => {
+  const t = setupModels({ kern: fullKernWithSecret(),
+    raad: app('raad', { ai: true, mcp: false }),
+    b1: app('b1', { image: undefined, assistants: [{ name: 'b1', label: 'B1', preset: { endpoint: 'azureOpenAI', model: 'govchat-standaard' } }] }) });
+  t.ok('kern', 'set', 'latest', '--env', 'acceptatie');
+  t.models({ ...TERRA, default: true, parameters: { reasoning_effort: 'none', max_tokens: 2000 } });
+  t.ok('build', '--env', 'acceptatie');
+  const direct = t.text('acceptatie/kern/generated.yaml');
+
+  // Before the gateway is added, the repository contains nothing about it.
+  assert.ok(!t.has('acceptatie/apps'));
+  assert.doesNotMatch(direct, /gateway|litellm/i);
+  t.models({ ...TERRA, default: true, parameters: { reasoning_effort: 'none', max_tokens: 2000 } }, MISTRAL);
+  t.fails(/Add a gateway: .\/govchat app add litellm --env acceptatie/, 'build', '--env', 'acceptatie');
+  const added = t.ok('app', 'add', 'litellm', '--env', 'acceptatie');
+  assert.match(added.stdout, /litellm is a gateway/);
+  assert.match(added.stdout, /Secret "litellm" in the cluster, with: MISTRAL_API_KEY/);
+  assert.match(added.stdout, /Gateway: litellm\. Models: gpt-6\.1-terra \(default\), mistral-large-latest\./);
+  t.ok('app', 'add', t.url('raad'), '--env', 'acceptatie');
+  t.ok('app', 'add', t.url('b1'), '--env', 'acceptatie');
+
+  const values = t.read('acceptatie/kern/generated.yaml');
+  assert.deepStrictEqual(values.global.librechat.env, [{ name: 'GOVCHAT_GATEWAY_KEY', valueFrom: { secretKeyRef: { name: 'litellm', key: 'LITELLM_MASTER_KEY' } } }]);
+  const config = t.config('acceptatie');
+  assert.strictEqual(config.endpoints.azureOpenAI, undefined);
+  assert.deepStrictEqual(config.endpoints.custom, [{ name: 'gateway', apiKey: '${GOVCHAT_GATEWAY_KEY}', baseURL: 'http://litellm:4000/v1',
+    models: { default: ['gpt-6.1-terra', 'mistral-large-latest'], fetch: false }, titleConvo: true, titleModel: 'current_model' }]);
+  assert.deepStrictEqual(config.modelSpecs.list.map((spec) => [spec.name, spec.preset.endpoint, spec.preset.model]), [
+    ['govchat-standaard', 'gateway', 'gpt-6.1-terra'], ['mistral-large-latest', 'gateway', 'mistral-large-latest'], ['b1', 'gateway', 'gpt-6.1-terra']]);
+  assert.strictEqual(config.modelSpecs.list[1].preset.promptPrefix, 'Je bent GovChat.\n\nPersoonsgegevens horen niet in dit gesprek.\n');
+  assert.strictEqual(config.mcpServers, undefined);
+
+  // The chart of the gateway gets the models and their parameters.
+  assert.deepStrictEqual(t.read('acceptatie/apps/litellm/govchat-values.yaml').govchat, {
+    local: false,
+    clients: [{ 'app.kubernetes.io/name': 'librechat-librechat' }, { 'govchat.app': 'raad' }],
+    key: { secret: 'litellm', key: 'LITELLM_MASTER_KEY' },
+    models: [
+      { name: 'gpt-6.1-terra', default: true, provider: 'azure', deployment: 'terra-swf', baseUrl: 'https://res.cognitiveservices.azure.com', apiVersion: '2024-10-21',
+        key: { secret: 'librechat-credentials-env', key: 'AZURE_MODEL_KEY' }, api: 'responses', parameters: { reasoning_effort: 'none', max_tokens: 2000 } },
+      { name: 'mistral-large-latest', default: false, provider: 'mistral', key: { secret: 'litellm', key: 'MISTRAL_API_KEY' }, api: 'chat', parameters: { temperature: 0.2 } },
+    ],
+  });
+  assert.deepStrictEqual(t.read('acceptatie/apps/litellm/fleet.yaml').helm, { releaseName: 'litellm', chart: 'chart', valuesFiles: ['govchat-values.yaml'] });
+  assert.ok(t.has('acceptatie/apps/litellm/chart/templates/networkpolicy.yaml'));
+  assert.match(t.read('acceptatie/apps/litellm/app.yaml').source.commit, /^govchat-\d+\.\d+\.\d+$/);
+  assert.deepStrictEqual(t.read('acceptatie/kern/fleet.yaml').dependsOn.map((item) => item.selector.matchLabels['govchat.app']), ['litellm', 'raad']);
+
+  // An app with "ai: true" gets the address, the default model and the key. It can connect only to the gateway.
+  const [deployment, , policy] = t.docs('acceptatie/apps/raad/manifests.yaml');
+  assert.deepStrictEqual(deployment.spec.template.spec.containers[0].env, [
+    { name: 'AI_BASE_URL', value: 'http://litellm:4000/v1' }, { name: 'AI_MODEL', value: 'gpt-6.1-terra' },
+    { name: 'AI_API_KEY', valueFrom: { secretKeyRef: { name: 'litellm', key: 'LITELLM_MASTER_KEY' } } }]);
+  assert.deepStrictEqual(policy.spec.egress[1], { to: [{ podSelector: { matchLabels: { 'govchat.app': 'litellm' } } }], ports: [{ port: 4000 }] });
+  assert.strictEqual(policy.spec.egress.length, 2);
+  assert.deepStrictEqual(t.read('acceptatie/apps/raad/fleet.yaml').dependsOn.map((item) => item.selector.matchLabels['govchat.app']), ['litellm']);
+  t.ok('check', '--env', 'acceptatie');
+
+  // Promote brings the gateway to productie, also if a model there waits for it.
+  t.ok('kern', 'set', 'latest', '--env', 'productie');
+  t.fails(/in the environment productie. Without a gateway/, 'check', '--env', 'productie');
+  assert.match(t.ok('promote').stdout, /litellm\s+- -> 1\.0\.0/);
+  assert.strictEqual(t.read('productie/apps/litellm/govchat-values.yaml').govchat.models.length, 2);
+  t.ok('check');
+
+  // Remove the gateway: the command tells what is not possible without it. After that, the result is the same as before.
+  const removed = t.ok('app', 'remove', 'litellm', '--env', 'acceptatie');
+  assert.match(removed.stdout, /NOT READY: The app raad uses the language models \("ai: true"\). This needs a gateway/);
+  t.ok('app', 'remove', 'raad', '--env', 'acceptatie');
+  t.fails(/the model mistral-large-latest has the provider "mistral"/, 'build', '--env', 'acceptatie');
+  t.models({ ...TERRA, default: true, parameters: { reasoning_effort: 'none', max_tokens: 2000 } });
+  t.ok('app', 'remove', 'b1', '--env', 'acceptatie');
+  assert.ok(!t.has('acceptatie/apps/litellm'));
+  assert.strictEqual(t.text('acceptatie/kern/generated.yaml'), direct);
+  t.ok('check', '--env', 'acceptatie');
+});
+
+test('the gateway: the local environment, and the checks', () => {
+  const t = setupModels({ kern: fullKernWithSecret(), raad: app('raad', { ai: true, mcp: false }) });
+  t.ok('kern', 'set', 'latest', '--env', 'acceptatie');
+  t.ok('kern', 'set', 'latest', '--env', 'lokaal');
+  t.write('repo/lokaal/kern/settings.yaml', { librechat: { configEnv: { AZURE_BASE_URL: 'http://stub-model:8080/openai/deployments/test-model' } } });
+  t.models({ ...TERRA, default: true }, MISTRAL);
+  t.ok('app', 'add', 'litellm', '--env', 'lokaal');
+  // In a local environment, each model goes to the replacement model. No keys of providers are necessary.
+  const local = t.read('lokaal/apps/litellm/govchat-values.yaml').govchat;
+  assert.strictEqual(local.local, true);
+  assert.deepStrictEqual(local.models.map((model) => [model.name, model.provider, model.baseUrl, model.key.key, model.api]), [
+    ['gpt-6.1-terra', 'openai', 'http://stub-model:8080/v1', 'AZURE_MODEL_KEY', 'chat'],
+    ['mistral-large-latest', 'openai', 'http://stub-model:8080/v1', 'AZURE_MODEL_KEY', 'chat']]);
+
+  const added = t.ok('app', 'add', t.url('raad'), '--env', 'acceptatie');
+  assert.match(added.stdout, /NOT READY: The app raad uses the language models \("ai: true"\)\. This needs a gateway\. Add one: \.\/govchat app add litellm --env acceptatie/);
+  t.ok('app', 'remove', 'raad', '--env', 'acceptatie');
+  t.ok('app', 'add', 'litellm', '--env', 'acceptatie');
+  t.fails(/comes with the govchat command. It has no versions of its own/, 'app', 'add', 'litellm', '--version', 'v2.0.0', '--env', 'acceptatie');
+  t.models({ ...TERRA, default: true }, { name: 'llama-4', label: 'Llama', provider: 'ollama', key: 'OLLAMA_KEY' });
+  t.fails(/the model llama-4 has the provider "ollama". The gateway litellm does not know this provider. Known: azure, openai, anthropic, mistral, gemini/, 'check', '--env', 'acceptatie');
+  fs.rmSync(path.join(t.repo, 'shared/models.yaml'));
+  t.fails(/acceptatie: the gateway litellm needs the file shared\/models.yaml/, 'check', '--env', 'acceptatie');
+});
+
+test('the gateway: an organisation can make its own gateway', () => {
+  const own = app('eigen-gateway', { image: undefined, chart: 'chart', port: 9000, gateway: { path: '/api/v1', key: 'EIGEN_KEY', providers: ['azure', 'eigen-model'] } });
+  own['chart/Chart.yaml'] = { apiVersion: 'v2', name: 'eigen-gateway', version: '1.0.0' };
+  own['chart/templates/service.yaml'] = 'apiVersion: v1\nkind: Service\nmetadata: { name: eigen-gateway }\n';
+  const t = setupModels({ kern: fullKernWithSecret(), 'eigen-gateway': own,
+    bad1: app('bad1', { gateway: {} }), bad2: app('bad2', { image: undefined, chart: 'chart', gateway: {}, ai: true }) });
+  t.models({ ...TERRA, default: true }, { name: 'eigen-1', label: 'Eigen model', provider: 'eigen-model', key: 'EIGEN_MODEL_KEY', baseUrl: 'https://llm.example.nl/v1' });
+  t.ok('app', 'add', t.url('eigen-gateway'), '--env', 'acceptatie');
+  assert.strictEqual(t.config('acceptatie').endpoints.custom[0].baseURL, 'http://eigen-gateway:9000/api/v1');
+  assert.strictEqual(t.config('acceptatie').mcpServers, undefined);
+  const { govchat } = t.read('acceptatie/apps/eigen-gateway/govchat-values.yaml');
+  assert.deepStrictEqual(govchat.key, { secret: 'eigen-gateway', key: 'EIGEN_KEY' });
+  assert.deepStrictEqual(govchat.models[1], { name: 'eigen-1', default: false, provider: 'eigen-model', baseUrl: 'https://llm.example.nl/v1', key: { secret: 'eigen-gateway', key: 'EIGEN_MODEL_KEY' }, api: 'chat', parameters: {} });
+  t.ok('check', '--env', 'acceptatie');
+  const second = t.ok('app', 'add', 'litellm', '--env', 'acceptatie');
+  assert.match(second.stdout, /NOT READY: acceptatie: there are 2 gateways \(eigen-gateway, litellm\). Only one is possible/);
+  t.fails(/a gateway needs "chart"/, 'app', 'add', t.url('bad1'), '--env', 'acceptatie');
+  t.fails(/A gateway cannot have "ai: true"/, 'app', 'add', t.url('bad2'), '--env', 'acceptatie');
 });

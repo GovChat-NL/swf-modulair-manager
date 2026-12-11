@@ -1,10 +1,10 @@
 {
   "name": "swf-modulair-manager",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "The govchat command: writes the files of a GovChat deploy repository",
   "private": true,
   "bin": { "govchat": "govchat.js" },
-  "files": ["govchat.js", "lib", "apps.yaml", "template-app"],
+  "files": ["govchat.js", "lib", "apps.yaml", "template-app", "gateways"],
   "scripts": { "test": "node --test" },
   "engines": { "node": ">=20" },
   "dependencies": { "semver": "^7.6.0", "yaml": "^2.5.0" }

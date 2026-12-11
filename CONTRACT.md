@@ -56,6 +56,8 @@ All fields:
 | `requires` | No | Other apps that are necessary: `{ time: ">=2.0.0 <3.0.0" }`. |
 | `assistants` | No | Added assistants, in the `modelSpecs` structure of LibreChat. |
 | `chart` | No | A folder in the repository with a Helm chart. Do not use `image` and `chart` together. |
+| `ai` | No | `true`: the app uses the language models through the gateway. See below. Default: `false`. |
+| `gateway` | No | The app is a gateway to the language models. See below. |
 
 ### Settings
 
@@ -79,6 +81,102 @@ secrets: [API_KEY]
 The administrator creates the Secret with `API_KEY=... ./govchat secrets --env <environment>`.
 The Secret has the name of the app. For an app with an image, each key becomes an
 environment variable of the container.
+
+## An app that uses the language models
+
+```yaml
+ai: true
+```
+
+The app does not get a key of a provider. It connects to the gateway of the environment.
+Thus the environment must have a gateway. If it does not, the command stops.
+
+For an app with an image, the command gives these environment variables:
+
+| Variable | Content |
+|---|---|
+| `AI_BASE_URL` | The address of the gateway. The API is compatible with OpenAI: `POST <AI_BASE_URL>/chat/completions`. |
+| `AI_API_KEY` | The key of the gateway, from the Secret of the gateway. Send it as `Authorization: Bearer <key>`. |
+| `AI_MODEL` | The name of the default model of the organisation. Use it as `model` in the request. |
+
+The NetworkPolicy of the app permits the connection to the gateway and to DNS. All other
+connections in the cluster stay closed. The gateway accepts the connection of the app.
+In the first seconds after the start of the pod, the connection can fail. Try again.
+
+For an app with a chart, the command writes the same data in `govchat-values.yaml`, as
+Helm values: `.Values.govchat.ai.baseUrl`, `.Values.govchat.ai.model` and
+`.Values.govchat.ai.key` (`secret` and `key`: the name of the Secret and of the key).
+
+Tell in the README of the app which data goes to the language model.
+
+## A gateway
+
+A gateway is an app with a chart that gives one address for all language models. The
+LiteLLM gateway (`gateways/litellm` in this repository) is the example. An organisation
+can make its own gateway in its own repository and add it with its full address.
+
+```yaml
+name: litellm
+version: 1.0.0
+contract: v2
+title: "LiteLLM gateway"
+kern: ">=0.2.0 <1.0.0"
+chart: chart
+port: 4000
+gateway:
+  path: /v1
+  key: LITELLM_MASTER_KEY
+  providers: [azure, openai, anthropic, mistral, gemini]
+```
+
+| Field | Function |
+|---|---|
+| `gateway.path` | The path of the API that is compatible with OpenAI. Default: `/v1`. The chat uses `http://<name>:<port><path>`. |
+| `gateway.key` | The name of a key in the Secret with the name of the app. The command makes a random value. The chat and the apps with `ai: true` send it as `Authorization: Bearer <key>`. Default: `GATEWAY_KEY`. |
+| `gateway.providers` | The values that are permitted for `provider` in `shared/models.yaml`. Default: `[azure]`. |
+
+A gateway gives no tools to the chat (`mcp` is `false`). Only one gateway is possible in
+an environment.
+
+The command writes `govchat-values.yaml` in the folder of the gateway and gives it to the
+chart as Helm values:
+
+```yaml
+govchat:
+  local: false                   # true in a local environment
+  clients:                       # the labels of the pods that can connect
+    - app.kubernetes.io/name: librechat-librechat
+    - govchat.app: my-app
+  key: { secret: litellm, key: LITELLM_MASTER_KEY }
+  models:
+    - name: gpt-6.1-terra        # the name that the chat sends as "model"
+      default: true
+      provider: azure
+      deployment: my-terra       # azure only
+      baseUrl: https://my-resource.cognitiveservices.azure.com
+      apiVersion: "2024-10-21"   # azure only
+      key: { secret: librechat-credentials-env, key: AZURE_MODEL_KEY }
+      api: responses             # chat or responses
+      parameters: { reasoning_effort: none }
+    - name: mistral-large-latest
+      default: false
+      provider: mistral
+      key: { secret: litellm, key: MISTRAL_API_KEY }
+      api: chat
+      parameters: { temperature: 0.2 }
+```
+
+Rules for the chart of a gateway. The command does not check these rules. The reviewer of
+the gateway must check them.
+
+1. The rules for an app with a chart apply (see below).
+2. The gateway answers on `POST <path>/chat/completions` and `GET <path>/models`, as the API of OpenAI does. It supports streaming and tool calls.
+3. The gateway accepts each `name` of `govchat.models` as `model`. It adds the `parameters` of that model to the request for the provider. It sends an Azure model to the API in `api`.
+4. The gateway refuses a request without the key (`govchat.key`).
+5. The NetworkPolicy permits ingress only from the pods in `govchat.clients`. It permits egress only to the providers.
+6. The gateway reads each key of a provider from the Secret in `key`. Keys are not in the chart and not in a ConfigMap.
+7. If `govchat.local` is `true`, each model has the provider `openai` and a `baseUrl`. That is the replacement model of the local test. The NetworkPolicy must then permit the connection in the namespace.
+8. When `govchat.models` changes, the pod starts again with the new models.
 
 ## What the command makes for an app with an image
 
@@ -104,7 +202,12 @@ request sees the full chart.
 ## What an app can add to the chat
 
 Only tools (one MCP server) and assistants. The settings of the kern belong to the kern.
-An app cannot change them.
+An app cannot change them. A gateway adds no tools and no assistants: it replaces the
+connection to the models.
+
+If an assistant of an app uses the endpoint and the model of the kern assistant
+(`azureOpenAI` and `govchat-standaard`), the command gives it the default model of the
+organisation.
 
 ## The README of an app
 

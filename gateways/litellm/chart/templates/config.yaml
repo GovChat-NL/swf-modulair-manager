@@ -1,0 +1,34 @@
+{{- /* The LiteLLM configuration, made from the models of shared/models.yaml. */ -}}
+{{- define "litellm.config" -}}
+{{- $list := list -}}
+{{- range .Values.govchat.models -}}
+  {{- $model := printf "%s/%s" .provider .name -}}
+  {{- if eq .provider "azure" -}}
+    {{- /* "azure/responses/" makes LiteLLM use the Responses API of Azure. */ -}}
+    {{- $model = printf "%s/%s" (ternary "azure/responses" "azure" (eq .api "responses")) .deployment -}}
+  {{- end -}}
+  {{- $params := dict "model" $model "api_key" (printf "os.environ/%s" .key.key) -}}
+  {{- if .baseUrl }}{{ $_ := set $params "api_base" .baseUrl }}{{ end -}}
+  {{- if .apiVersion }}{{ $_ := set $params "api_version" .apiVersion }}{{ end -}}
+  {{- /* A deployment name does not tell LiteLLM which model it is. "base_model" does. */ -}}
+  {{- if eq .provider "azure" }}{{ $_ := set $params "base_model" (printf "azure/%s" .name) }}{{ end -}}
+  {{- range $key, $value := (.parameters | default dict) -}}
+    {{- $_ := set $params $key (ternary (int64 $value) $value (eq $key "max_tokens")) -}}
+  {{- end -}}
+  {{- /* LiteLLM removes "reasoning_effort" for a model that it does not know. This keeps it. */ -}}
+  {{- if and (hasKey (.parameters | default dict) "reasoning_effort") (has .provider (list "azure" "openai")) -}}
+    {{- $_ := set $params "allowed_openai_params" (list "reasoning_effort") -}}
+  {{- end -}}
+  {{- $list = append $list (dict "model_name" .name "litellm_params" $params) -}}
+{{- end -}}
+{{- toYaml (dict "model_list" $list "litellm_settings" (dict "drop_params" true "telemetry" false)) -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    govchat.app: {{ .Release.Name }}
+data:
+  config.yaml: |
+    {{- include "litellm.config" . | nindent 4 }}

@@ -5,3 +5,6 @@
 time:
   url: https://github.com/GovChat-NL/swf-modulair-app-time
   description: Date and time tools. The trial app and the example of an app.
+litellm:
+  bundled: gateways/litellm
+  description: The LiteLLM gateway. All models go through it. Necessary for models that are not in Azure.

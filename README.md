@@ -59,7 +59,7 @@ pull request.
 | `./govchat check` | Fails if the generated files are not current. Use it in the pull request check. |
 | `./govchat promote` | Copies the versions from `acceptatie` to `productie`. Options: `--from`, `--to`. |
 | `./govchat branding` | Writes `shared/branding.yaml` from the files in `branding/`. |
-| `./govchat secrets --env <environment>` | Creates the Secrets in the cluster. Existing Secrets do not change. |
+| `./govchat secrets --env <environment>` | Creates the Secrets in the cluster. An existing Secret keeps its values. The command adds only keys that are missing. |
 | `./govchat verify --env <environment>` | Checks that the kern and the apps operate in the cluster. |
 | `./govchat local up` | Deploys the local environment to a test cluster on your computer. |
 | `./govchat local down` | Deletes the local environment from the test cluster. |
@@ -87,6 +87,11 @@ acceptatie/
       app.yaml                 copy from the app repository: what the app is
       settings.yaml            settings of the app for this environment (if the app has settings)
       manifests.yaml           GENERATED: Deployment, Service and NetworkPolicy
+      fleet.yaml               GENERATED
+    litellm/                   only if you added the gateway
+      app.yaml                 copy from the govchat command: what the gateway is
+      chart/                   copy from the govchat command: the Helm chart
+      govchat-values.yaml      GENERATED: the models for the gateway
       fleet.yaml               GENERATED
 productie/
   ... the same
@@ -122,7 +127,10 @@ models:
 |---|---|---|
 | `name` | Yes | The name of the model at the provider, not the name of your deployment. LibreChat uses this name to select the correct request for the model. |
 | `label` | Yes | The name that a user sees in the chat. |
-| `deployment` | Yes | The name of the deployment in Azure. |
+| `provider` | No | `azure` (default), or a provider that the gateway knows. A provider that is not `azure` needs a gateway. |
+| `deployment` | For `azure` | The name of the deployment in Azure. |
+| `key` | For other providers | The name of the key in the Secret of the gateway (example: `MISTRAL_API_KEY`). The value is not in the file. |
+| `baseUrl` | No | For other providers: the address of the provider, if it is not the standard address. |
 | `default` | If there is more than one model | `true` for the model that a new conversation uses. |
 | `environments` | No | A list of environments. Without this field, the model is in all environments. |
 | `parameters` | No | `reasoning_effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), `temperature` (0 to 2), `top_p` (0 to 1), `max_tokens`. |
@@ -139,6 +147,45 @@ What the command does with the file:
 Why `name` is important: a model such as `gpt-6.1-terra` refuses a request with tools on
 the chat API, unless `reasoning_effort` is `none`. LibreChat knows this and uses the
 Responses API, but only if it sees the real name of the model.
+
+## The gateway
+
+A gateway is one address for the models of all providers. It is optional. Without a
+gateway, the chat connects directly to Azure, and only Azure models are possible. This is
+sufficient for a first installation.
+
+A gateway is an app. Before you add it, the deploy repository contains nothing about it.
+
+```sh
+./govchat app add litellm --env acceptatie      # add the LiteLLM gateway
+./govchat app remove litellm --env acceptatie   # remove it again
+```
+
+With a gateway in an environment:
+
+- The organisation fills in the same file, `shared/models.yaml`. A model can now have a `provider` that is not `azure`.
+- All models go through the gateway, also the Azure models. The chat connects only to the gateway.
+- The command gives the models and their parameters to the chart of the gateway (`<environment>/apps/<gateway>/govchat-values.yaml`). The gateway sends the parameters to the provider.
+- The command makes a random key in the Secret of the gateway. The chat gets this key from the Secret.
+- An app with `ai: true` in its `app.yaml` can use the models through the gateway. See [CONTRACT.md](CONTRACT.md).
+- In a local environment, the gateway sends each model to the replacement model. No keys of providers are necessary.
+
+The LiteLLM gateway comes with the `govchat` command (the folder `gateways/litellm`). It
+is also the example of a gateway. An organisation can make its own gateway: it is an app
+with a chart and a `gateway:` block in `app.yaml`. The rules are in
+[CONTRACT.md](CONTRACT.md). Only one gateway is possible in an environment.
+
+A model of a different provider, with the LiteLLM gateway:
+
+```yaml
+  - name: mistral-large-latest
+    label: "GovChat Mistral"
+    provider: mistral
+    key: MISTRAL_API_KEY
+```
+
+Then give the key: `MISTRAL_API_KEY=... ./govchat secrets --env acceptatie`. If the Secret
+is already there, the command adds only the keys that are missing.
 
 ## Procedures
 
@@ -198,7 +245,10 @@ The command stops with an error message in these conditions:
 - `shared/models.yaml` contains a field or a parameter that is not known, or a value that is not permitted.
 - A model has no name, no label or no deployment, or a model is in the list two times for one environment.
 - An environment has no model, no default model, or more than one default model.
-- A model has a provider that is not `azure`.
+- A model has a provider that is not `azure`, and there is no gateway. Or the gateway does not know the provider.
+- A model of a different provider has no `key`. An Azure model has a `key` or a `baseUrl`.
+- There is a gateway, and there is no `shared/models.yaml`. Or there are two gateways in one environment.
+- An app has `ai: true`, and there is no gateway.
 - `AZURE_BASE_URL` does not contain `/openai/deployments/<deployment name>`, and there is a models file.
 
 ## Rancher Fleet
@@ -251,9 +301,22 @@ kern 0.2.1 and the app `time`. A replacement model recorded each request of Libr
 | The same file for an Azure host name | OK. `gpt-6.1-terra` uses the Responses API with `"reasoning":{"effort":"none"}`. The other models use the chat API with `"reasoning_effort"`. |
 | A model that is not gpt-6, with `api: responses` | OK. The request goes to the Responses API. |
 
+Tests of the gateway, 11 December 2026, the same cluster, with LiteLLM 1.113.2:
+
+| Test | Result |
+|---|---|
+| `app add litellm`, `local up`, `verify` | OK. LibreChat gets the 2 models from the gateway. |
+| One question to each assistant | OK. The request goes LibreChat → LiteLLM → replacement model, with the parameters of `shared/models.yaml`. |
+| The gateway with the values of an environment that is not local | OK. The Azure model `gpt-6.1-terra` uses the Responses API with `"reasoning":{"effort":"none"}`. The Mistral model goes to the address of Mistral (the answer was 401, because the key was a test value). |
+| A model key that is added later, `secrets` | OK. The command adds the key to the Secret. The other values do not change. |
+| An app with `ai: true` | OK. The app gets an answer from the gateway. It cannot connect to the replacement model or to a different app. |
+
 ## Not tested and not available
 
 - **The models file with a real Azure resource.** The tests used a replacement model. The answer of Azure to these requests is not tested.
+- **A real provider behind the gateway.** No real key was available. The providers `openai`, `anthropic` and `gemini` are not tested at all.
+- **An app with a chart and `ai: true`.** The values file is tested. A real chart is not.
+- **The gateway does not keep data.** LiteLLM runs without a database. Thus there are no budgets, no usage reports and no keys for each user.
 - **More than one model on the screen.** The requests were sent to the API of LibreChat, not from the browser.
 
 - **A conversation with a tool call.** The replacement model cannot call tools. A test with a real model is necessary.
@@ -262,11 +325,13 @@ kern 0.2.1 and the app `time`. A replacement model recorded each request of Libr
 - **A private Git repository in Fleet.** The test repository was public in the test cluster.
 - **The check in a pull request on Gitea.** The workflow file is there. It needs Gitea Actions with a runner.
 - **A screen.** There is only the command line. A screen can call the same commands later.
-- **LiteLLM.** If there is more than one model, the chat must use LiteLLM. This is not made.
 - **"Off after installation".** An installed app is on for all users.
 - **Scheduled jobs and storage in `app.yaml`.** An app that needs them must bring a chart.
 
 ## Versions
+
+Version 0.4.0 adds the gateway (an app with a `gateway:` block), the LiteLLM gateway, and
+`ai: true` for apps.
 
 Version 0.3.0 adds the models file (`shared/models.yaml`). A deploy repository without
 this file gets the same generated files as with version 0.2.0.
